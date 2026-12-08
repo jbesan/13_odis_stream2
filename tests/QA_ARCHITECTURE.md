@@ -46,7 +46,7 @@ tests/
     - Results are sorted in descending order of compatibility score.
 *   **Differential Sensitivity**: Validates that changes to weight profiles (e.g., prioritizing Employment vs Housing) directionally shift recommended communes.
 *   **UI Test Optimization**: UI/auth tests are optimized to bypass large Parquet data loaders. They use `unittest.mock.patch` to mock `streamlit.session_state` and Streamlit widgets, allowing complete interface flows to execute in milliseconds.
-*   **Streamlit AppTest Happy Path**: In [test_apptest_happy_path.py](file:///Users/jacques/dev/13_odis_stream2/tests/e2e/test_apptest_happy_path.py), we simulate the complete user journey through the 9 wizard steps of `2_Formulaire.py` and submission to `3_Resultats.py`. We mock expensive background AI agent tasks and BigQuery calls to run the test in under 4 seconds, verifying config propagation and scoring criteria activation.
+*   **Streamlit AppTest Happy Path**: In [test_apptest_happy_path.py](e2e/test_apptest_happy_path.py), we simulate the complete user journey through the 9 wizard steps of `2_Formulaire.py` and submission to `3_Resultats.py`. We mock expensive background AI agent tasks and BigQuery calls to run the test in under 4 seconds, verifying config propagation and scoring criteria activation.
 
 ### 4. Level 4: AI Quality Evaluation (`tests/evals/`)
 *   **Scope**: Tests live LLM agent graph runs against golden datasets to evaluate routing, expert capabilities, and synthesis quality.
@@ -63,7 +63,7 @@ tests/
 
 ### 1. Dynamic Fixtures (Anti-Drift)
 *   **Problem**: Hardcoding expected criteria scores in unit tests causes tests to drift and fail whenever production YAML configuration changes.
-*   **Solution**: Load active configuration directly in tests. In [tests/conftest.py](file:///Users/jacques/dev/13_odis_stream2/tests/conftest.py), `live_scores_cat` dynamically parses the production [scores_config.yaml](file:///Users/jacques/dev/13_odis_stream2/app/scores_config.yaml), keeping tests completely in sync with configuration.
+*   **Solution**: Load active configuration directly in tests. In [tests/conftest.py](conftest.py), `live_scores_cat` dynamically parses the production [scores_config.yaml](../app/scores_config.yaml), keeping tests completely in sync with configuration.
 
 ### 2. FunctionModel Contract Testing
 *   **Problem**: We need to verify that AI agents invoke tools correctly, but invoking live LLM endpoints in unit tests is slow, non-deterministic, and expensive.
@@ -173,4 +173,4 @@ uv run ty check app
 
 1.  **Adding a Metric**: If you add an indicator to `scores_config.yaml`, run the integration test suite (`tests/integration/test_data_contracts.py`). It will automatically check if the corresponding columns are present in the Parquet files.
 2.  **Updating a Scoring Formula**: If you modify a normalization formula, run E2E checks (`tests/e2e/test_e2e.py`). You do **not** need to recreate snapshot files; the logical invariants will automatically validate that the output remains sorted, complete, and properly bounded.
-3.  **Adding Golden Scenarios**: To evaluate new conversational patterns, append scenarios to [golden_scenarios.json](file:///Users/jacques/dev/13_odis_stream2/tests/evals/golden_scenarios.json) specifying the target query, expected experts, and expected keywords. Run evaluations using the command in section 3 above.
+3.  **Adding Golden Scenarios**: To evaluate new conversational patterns, append scenarios to [golden_scenarios.json](evals/golden_scenarios.json) specifying the target query, expected experts, and expected keywords. Run evaluations using the command in section 3 above.

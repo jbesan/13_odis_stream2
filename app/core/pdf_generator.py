@@ -908,9 +908,10 @@ def _render_commune_sheet(
                 seen_structs.add(struct_key)
                 s_name = (srv.nom_structure or srv.name or "Service").strip()
                 dist = getattr(srv, "distance_km", None)
+                is_same = getattr(srv, "is_same_commune", None)
                 loc_str = (
                     " [Sur place]"
-                    if dist == 0
+                    if (is_same is True or dist == 0)
                     else (
                         f" [{srv.commune_nom} · {dist} km]"
                         if dist is not None and srv.commune_nom

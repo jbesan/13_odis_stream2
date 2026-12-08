@@ -915,13 +915,21 @@ def fetch_inclusion_services(
                     or struct_obj.get("presentation_detail")
                     or ""
                 )
-                commune_nom = struct_obj.get("commune") or service.get("commune") or ""
+                # Prioritize service location (actual delivery site) over structure HQ
+                commune_nom = service.get("commune") or struct_obj.get("commune") or ""
                 code_postal = (
-                    struct_obj.get("code_postal") or service.get("code_postal") or ""
+                    service.get("code_postal") or struct_obj.get("code_postal") or ""
                 )
-                struct_code_insee = (
-                    struct_obj.get("code_insee") or service.get("code_insee") or ""
+                service_code_insee = (
+                    service.get("code_insee") or struct_obj.get("code_insee") or ""
                 )
+                plm_prefix = cfg.PLM_MAPPING.get(str(codgeo))
+                is_same_commune: Optional[bool] = None
+                if service_code_insee:
+                    svc_insee_str = str(service_code_insee).strip()
+                    is_same_commune = svc_insee_str == str(codgeo).strip() or (
+                        bool(plm_prefix) and svc_insee_str.startswith(plm_prefix)
+                    )
 
                 # Filter 1: Broad diffusion zones exclusion (keep local: commune, epci, or None)
                 zone_type = (service.get("zone_diffusion_type") or "").strip().lower()
@@ -944,9 +952,7 @@ def fetch_inclusion_services(
                     or "CCAS" in nom_structure.upper()
                     or "CENTRE COMMUNAL D'ACTION SOCIALE" in nom_structure.upper()
                 )
-                is_external = bool(
-                    struct_code_insee and str(struct_code_insee) != str(codgeo)
-                )
+                is_external = bool(service_code_insee and is_same_commune is False)
                 if is_ccas and is_external and "CIAS" not in nom_structure.upper():
                     continue
 
@@ -1005,6 +1011,7 @@ def fetch_inclusion_services(
                             "distance_km": dist_val,
                             "commune_nom": commune_nom,
                             "code_postal": code_postal,
+                            "is_same_commune": is_same_commune,
                         }
                     )
 

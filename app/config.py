@@ -81,6 +81,12 @@ LOC_SEARCH_AREA_OPTIONS = {
     "region": "Région",
     "france": "France Métropolitaine",
 }
+FREQ_RETOUR_OPTIONS = [
+    "1 fois/semaine",
+    "1 fois/mois",
+    "1 fois/an",
+    "Pas d'attache particulière",
+]
 
 # --- Metropolitan Geographic Referentials (INSEE COG) ---
 # 13 Metropolitan Regions (excluding DROM 01, 02, 03, 04, 06)

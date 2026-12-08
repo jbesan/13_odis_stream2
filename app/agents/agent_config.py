@@ -63,7 +63,7 @@ class AgentSettings(BaseSettings):
         default_factory=lambda: NodeConfig(temperature=0.0, thinking=False)
     )
     interviewer: NodeConfig = Field(
-        default_factory=lambda: NodeConfig(temperature=0.7, thinking="medium")
+        default_factory=lambda: NodeConfig(temperature=0.0, thinking="medium")
     )
     ts_agent: NodeConfig = Field(
         default_factory=lambda: NodeConfig(temperature=0.0, thinking=False)

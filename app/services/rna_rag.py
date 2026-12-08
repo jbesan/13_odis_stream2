@@ -848,3 +848,72 @@ class RNARagService:
         except Exception as e:
             logger.error(f"get_associations_v6_bdv failed: {e}")
             raise RuntimeError(f"BigQuery V6 associations fetch failed: {e}") from e
+
+    def get_association_detail(
+        self,
+        association_id: str,
+        codgeo: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Fetch full RNA V6 details for a single association from BigQuery.
+
+        Args:
+            association_id: Canonical association ID (RNA ``W...`` or ``AMALIA:...``).
+            codgeo: Optional commune INSEE code to prefer the matching local
+                establishment when an association has multiple sites.
+
+        Returns:
+            Dictionary matching ``AssociationFullDetail`` fields, or ``None`` if
+            no record is found.
+        """
+        clean_id = (association_id or "").strip()
+        if not clean_id:
+            return None
+        clean_codgeo = (codgeo or "").strip()
+
+        query_bq = f"""
+            SELECT
+                id,
+                COALESCE(NULLIF(TRIM(title), ''), NULLIF(TRIM(titre_court), ''), id) AS name,
+                NULLIF(TRIM(nom_etablissement), '') AS nom_etablissement,
+                is_siege,
+                COALESCE(TRIM(objet), '') AS objet,
+                NULLIF(TRIM(adrs_libcommune), '') AS commune_nom,
+                NULLIF(TRIM(adrs_codepostal), '') AS code_postal,
+                NULLIF(TRIM(bdv_libelle), '') AS bdv_libelle,
+                NULLIF(TRIM(siren), '') AS siren,
+                NULLIF(TRIM(siret_etablissement), '') AS siret,
+                date_decla,
+                date_publi,
+                NULLIF(TRIM(libelle_naf), '') AS libelle_naf,
+                NULLIF(TRIM(waldec_labels_hierarchical), '') AS waldec_label,
+                NULLIF(TRIM(tranche_effectifs), '') AS tranche_effectifs,
+                llm_tags_normalises AS tags_normalises,
+                llm_thematiques AS thematiques,
+                llm_publics_cibles AS publics_cibles,
+                llm_accueil_direct_public AS accueil_direct_public,
+                NULLIF(TRIM(llm_perimetre_action), '') AS perimetre_action
+            FROM `{self.v6_table_id}`
+            WHERE id = @association_id
+            ORDER BY
+                CASE WHEN @codgeo != '' AND TRIM(adrs_codeinsee) = @codgeo THEN 0 ELSE 1 END,
+                is_siege DESC
+            LIMIT 1
+        """
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter("association_id", "STRING", clean_id),
+                bigquery.ScalarQueryParameter("codgeo", "STRING", clean_codgeo),
+            ]
+        )
+        rows = list(
+            self.bq_client.query(
+                query_bq, job_config=job_config, location="europe-west1"
+            ).result()
+        )
+        if not rows:
+            return None
+        record = dict(rows[0])
+        for list_col in ("tags_normalises", "thematiques", "publics_cibles"):
+            val = record.get(list_col)
+            record[list_col] = list(val) if val is not None else []
+        return record

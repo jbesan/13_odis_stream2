@@ -349,3 +349,90 @@ def test_association_tag_groups_round_trip():
         "culture afghane",
         "volley ball",
     ]
+
+
+def test_autodetect_hydration_preserves_org_defaults_and_weight_profile():
+    """LLM-emitted default org/weight fields must not overwrite org defaults or profile."""
+    from ui.form_state import AUTODETECT_ALLOWED_FIELDS
+
+    state = {
+        "ui_org_strategic_locations": ["33", "69"],
+        "ui_org_strategic_locations_type": "departement",
+        "ui_org_strategic_locations_filter": True,
+        "ui_freq_retour": "1 fois/mois",
+        "ui_target_city_size_range": ("🏡 Bourg", "🏘️ Petite Ville"),
+    }
+    form = FormState(state)
+
+    # Simulate an LLM filling schema defaults alongside extracted criteria
+    extracted = SearchCriterias(
+        commune_actuelle=CriteriaItem(code="33063", label="Bordeaux"),
+        weight_profile="Famille",
+        poids_emploi=0.0,
+        poids_logement=0.0,
+        poids_education=0.0,
+        org_strategic_locations=[],
+        org_strategic_locations_filter=False,
+    )
+    form.hydrate(
+        extracted,
+        app_data=_app_data(),
+        overwrite=True,
+        allowed_fields=AUTODETECT_ALLOWED_FIELDS,
+    )
+
+    assert state["ui_commune"] == "33063"
+    assert state["ui_org_strategic_locations"] == ["33", "69"]
+    assert state["ui_org_strategic_locations_filter"] is True
+    assert state["ui_weight_profile"] == "Famille"
+    assert state["ui_poids_education"] == 1.0
+    assert state["ui_poids_logement"] == 1.0
+
+
+def test_hydrate_sanitizes_invalid_llm_enum_and_slider_values():
+    """Invalid freq_retour, target_city_size, classe_enfants, and counts never break widgets."""
+    from ui.form_state import AUTODETECT_ALLOWED_FIELDS
+
+    state = {
+        "ui_freq_retour": "1 fois/mois",
+        "ui_target_city_size_range": ("🏡 Bourg", "🏘️ Petite Ville"),
+    }
+    form = FormState(state)
+
+    # 1. Emoji-stripped city size resolves cleanly; invalid freq_retour & classe_enfants are skipped
+    extracted = SearchCriterias(
+        nb_adultes=4,
+        nb_enfants=9,
+        freq_retour="2 fois par mois",
+        target_city_size=["Petite Ville"],
+        classe_enfants=["Maternelle", "Université"],
+    )
+    form.hydrate(
+        extracted,
+        app_data=_app_data(),
+        overwrite=True,
+        allowed_fields=AUTODETECT_ALLOWED_FIELDS,
+    )
+
+    assert state["ui_nb_adultes"] == 2
+    assert state["ui_nb_enfants"] == 5
+    assert state["ui_freq_retour"] == "1 fois/mois"
+    assert state["ui_target_city_size_range"] == (
+        "🏘️ Petite Ville",
+        "🏘️ Petite Ville",
+    )
+    assert state["ui_classe_enfant_0"] == "Maternelle"
+    assert "ui_classe_enfant_1" not in state
+
+    # 2. Completely unknown city size is ignored instead of crashing st.select_slider
+    extracted_bad_size = SearchCriterias(target_city_size=["Mégalopole"])
+    form.hydrate(
+        extracted_bad_size,
+        app_data=_app_data(),
+        overwrite=True,
+        allowed_fields=AUTODETECT_ALLOWED_FIELDS,
+    )
+    assert state["ui_target_city_size_range"] == (
+        "🏘️ Petite Ville",
+        "🏘️ Petite Ville",
+    )

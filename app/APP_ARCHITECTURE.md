@@ -6,9 +6,9 @@ This document describes the design principles, runtime state lifecycle, and core
 
 ## 🗺️ Architectural Context
 
-*   For the high-level macro-architecture and project overview, see **[PROJECT_ARCHITECTURE.md](file:///Users/jacques/dev/13_odis_stream2/PROJECT_ARCHITECTURE.md)**.
-*   For the offline ETL pipelines and data loaders, see **[pipeline/PIPELINE_ARCHITECTURE.md](file:///Users/jacques/dev/13_odis_stream2/pipeline/PIPELINE_ARCHITECTURE.md)**.
-*   For details on the background AI expert agents, see **[app/agents/GRAPH_ARCHITECTURE.md](file:///Users/jacques/dev/13_odis_stream2/app/agents/GRAPH_ARCHITECTURE.md)**.
+*   For the high-level macro-architecture and project overview, see **[PROJECT_ARCHITECTURE.md](../PROJECT_ARCHITECTURE.md)**.
+*   For the offline ETL pipelines and data loaders, see **[pipeline/PIPELINE_ARCHITECTURE.md](../pipeline/PIPELINE_ARCHITECTURE.md)**.
+*   For details on the background AI expert agents, see **[app/agents/GRAPH_ARCHITECTURE.md](agents/GRAPH_ARCHITECTURE.md)**.
 
 ---
 
@@ -55,7 +55,7 @@ ODIS implements a secure, role-based organizational profile context enforced imm
         *   **Scalars**: Performs a direct override of scalars (e.g. strategic weight boosts take precedence).
     *   **Toast Gating**: Gated in session state via `org_defaults_applied` to ensure the activation notification toast is only displayed once per login/session.
 3.  **Explicit data lifecycle and eager boot loading (`app/utils/data_loader.py`)**:
-    *   With Cloud Run in manual scaling (`--scaling=1 --no-cpu-throttling`) and Bake-at-Build-Time local parquets (`app/data/datasets/active/`), `main.py` and `1_Accueil.py` synchronously invoke `ensure_data_initialized()`.
+    *   At container start, `server_boot.py` downloads the active verified dataset release from GCS (`utils/data_sync.py`, cache under `/tmp/odis_data_cache/<run_id>/`) and pre-warms the cached bundle; no parquet is baked into the image. `main.py` and `1_Accueil.py` then synchronously invoke `ensure_data_initialized()`. Production runs in autoscaling `[0, 1]` with idle disconnect (`cloudbuild-promote.yaml`); staging is capped at one instance (`cloudbuild.yaml`).
     *   The complete bundle (11 parquets, ~0.6s loading, ~187 MB RAM) is cached in Streamlit `@st.cache_resource` upon initial container boot. Runtime Shapely overheads were eliminated, relying directly on pipeline-baked `lat`/`lon` floats and raw WKB geometries.
     *   `2_Formulaire.py` receives the already-cached `app_data` instantly (0 ms), ensuring that ordering and filtering metrics (ROME job counts, WALDEC association counts, prospective-city population) are immediately available without spinners.
     *   `3_Resultats.py` uses the cached complete bundle for live scoring and shared-search forks. Immutable shared-result snapshots remain self-contained for display without reloading datasets.
@@ -185,7 +185,7 @@ The mathematical engine of the application. It receives the verified GCS release
 - Performs quantile normalizations to eliminate outliers.
 - Applies centile ranking to categories to enforce balanced weights.
 - Evaluates mandatory baseline criteria and incorporates regional boosts.
-- Details are documented in [SCORING.md](file:///Users/jacques/dev/13_odis_stream2/SCORING.md).
+- Details are documented in [SCORING.md](../SCORING.md).
 
 ### 4.3 Post-Scoring Hydration (`app/core/hydration.py`, `app/core/hydration_payloads.py`, `app/core/postscoring.py`)
 An asynchronous service that runs immediately after scoring. `HydrationPlan` and
@@ -203,7 +203,7 @@ Renders the final sorted list of candidate communes.
 - Outlines the **"En Savoir Plus" Pane**: An expandable detail container that shows detailed sub-metrics for the focus city, lists local healthcare/education facilities, displays matching job offers, and hosts the trigger to launch the AI analysis.
 
 ### 4.5 Full AI Analysis Swarm (`app/agents/graph.py`)
-The background MapReduce pipeline built on `pydantic-graph`. When triggered from the "En Savoir Plus" pane, it coordinates 6 domain expert agents to query Brave Search and internal RAG tables to produce the qualitative briefing text. Details are documented in [app/agents/GRAPH_ARCHITECTURE.md](file:///Users/jacques/dev/13_odis_stream2/app/agents/GRAPH_ARCHITECTURE.md).
+The background MapReduce pipeline built on `pydantic-graph`. When triggered from the "En Savoir Plus" pane, it coordinates 6 domain expert agents to query Brave Search and internal RAG tables to produce the qualitative briefing text. Details are documented in [app/agents/GRAPH_ARCHITECTURE.md](agents/GRAPH_ARCHITECTURE.md).
 
 ### 4.6 Decoupled Vector Map & Geospatial Processing (`app/ui/map_vector.py`, `app/core/maps_deck.py` & `app/utils/common.py`)
 Renders full-bleed 60 FPS WebGL vector maps using standalone Deck.gl with OpenStreetMap HOT basemap.
@@ -272,10 +272,10 @@ app/
 ### 5.2 Guidelines for Future Developers
 
 #### Adding a New Scoring Indicator
-1.  **ETL Integration**: Add the raw source configuration to `pipeline/sources.yaml` and update `pipeline/ingest.py`/`build.py` to cache the clean metrics in `Clean Parquets`.
-2.  **Config Registration**: Add the indicator name, internal ID, normalization bounds (quantiles), and default weights to [scores_config.yaml](file:///Users/jacques/dev/13_odis_stream2/app/scores_config.yaml).
-3.  **Engine Update**: Update `ScoringEngine._compute_scores` in `app/core/scoring.py` to process the new indicator column.
-4.  **Model Registration**: Add the target metric field to the corresponding sub-metric class (e.g., `HousingMetrics` in [models.py](file:///Users/jacques/dev/13_odis_stream2/app/core/models.py)) with appropriate `odis_visibility` tags.
+1.  **ETL Integration**: Add the raw source configuration to `pipeline/sources.yaml`, add or update a cleaner under `pipeline/ingest/cleaners/`, then merge the clean metric in `pipeline/build.py` and scale it in `pipeline/prescoring.py`.
+2.  **Config Registration**: Add the indicator name, internal ID, normalization bounds (quantiles), and default weights to [scores_config.yaml](scores_config.yaml).
+3.  **Engine Update**: Precomputed indicators need no engine change: `_compute_category_scores` picks up any catalogued column. Only live indicators need a branch in the relevant `_compute_*_scores` method of `app/core/scoring.py`, and conditional ones an entry in `_get_active_criteria`.
+4.  **Model Registration**: Add the target metric field to the corresponding sub-metric class (e.g., `HousingMetrics` in [models.py](core/models.py)). Agent visibility is no longer set by field tags: expose the field through a context block (`app/agents/context_blocks.py`) declared by the relevant capability.
 
 #### Adding a New UI Page
 1.  Add the page file under `app/pages/` (following Streamlit's numeric naming convention: `X_Name.py`).

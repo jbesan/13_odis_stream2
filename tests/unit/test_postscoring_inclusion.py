@@ -238,3 +238,232 @@ def test_launch_background_inclusion_enrichment_missing_api_key():
 
         assert store[hash_val]["inclusion_services_status"]["94041"]["status"] == "not_configured"
         assert mock_get.call_count == 0
+
+
+def test_inclusion_service_prefers_service_location_over_structure_hq():
+    """Service delivery location overrides structure HQ (e.g. Libourne site vs Bordeaux HQ)."""
+    from core.postscoring import fetch_inclusion_services
+
+    mock_engine = MagicMock()
+    mock_engine.inclusion_services_index = pd.DataFrame(
+        [{"code": "apprendre-francais", "label": "Apprendre le français"}]
+    ).set_index("code")
+    mock_engine.pois = pd.DataFrame(
+        [
+            {
+                "category": "mairie",
+                "codgeo": "33243",
+                "name": "Mairie de Libourne",
+                "lat": 44.9134,
+                "lon": -0.2442,
+            }
+        ]
+    )
+
+    mock_items = [
+        {
+            "distance": 2,
+            "service": {
+                "id": "srv-greta-libourne",
+                "nom": "FLE Libourne",
+                "structure_id": "struct-greta",
+                "commune": "Libourne",
+                "code_postal": "33500",
+                "code_insee": "33243",
+                "thematiques": ["apprendre-francais"],
+                "structure": {
+                    "id": "struct-greta",
+                    "nom": "GRETA CFA AQUITAINE",
+                    "commune": "Bordeaux",
+                    "code_postal": "33000",
+                    "code_insee": "33063",
+                },
+            },
+        },
+        {
+            "distance": 4,
+            "service": {
+                "id": "srv-neighbor",
+                "nom": "FLE Pomerol",
+                "structure_id": "struct-pomerol",
+                "commune": "Pomerol",
+                "code_postal": "33500",
+                "code_insee": "33328",
+                "thematiques": ["apprendre-francais"],
+                "structure": {
+                    "id": "struct-pomerol",
+                    "nom": "Asso Pomerol",
+                    "commune": "Bordeaux",
+                    "code_postal": "33000",
+                    "code_insee": "33063",
+                },
+            },
+        },
+    ]
+
+    with patch("requests.get") as mock_get, patch("os.getenv") as mock_getenv:
+        mock_getenv.return_value = "fake_api_key"
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"items": mock_items}
+        mock_get.return_value = resp
+
+        results = fetch_inclusion_services(mock_engine, ("33243",))
+
+    payload = results["33243"].payload
+    assert payload is not None
+    services = payload.services["Apprendre le français"]
+    assert len(services) == 2
+
+    greta = services[0]
+    assert greta.commune_nom == "Libourne"
+    assert greta.code_postal == "33500"
+    assert greta.is_same_commune is True
+    assert greta.distance_km == 2
+
+    neighbor = services[1]
+    assert neighbor.commune_nom == "Pomerol"
+    assert neighbor.is_same_commune is False
+    assert neighbor.distance_km == 4
+
+
+def test_di_structure_rendering_uses_is_same_commune_for_sur_place():
+    """On-site services render 'Sur place' even when > 0 km from mairie, and dedup keeps closest."""
+    from core.models import InclusionServiceDetail
+    from ui.details_dialog import (
+        _build_deduped_di_structures,
+        _render_di_structure_entry,
+    )
+
+    services_detailed = {
+        "Apprendre le français": [
+            InclusionServiceDetail(
+                id="s1",
+                name="FLE voisin",
+                nom_structure="GRETA CFA AQUITAINE",
+                structure_id="greta",
+                distance_km=3,
+                commune_nom="Pomerol",
+                is_same_commune=False,
+            ),
+            InclusionServiceDetail(
+                id="s2",
+                name="FLE Libourne",
+                nom_structure="GRETA CFA AQUITAINE",
+                structure_id="greta",
+                distance_km=2,
+                commune_nom="Libourne",
+                is_same_commune=True,
+            ),
+            InclusionServiceDetail(
+                id="s3",
+                name="FLE externe",
+                nom_structure="Asso Pomerol",
+                structure_id="pomerol",
+                distance_km=1,
+                commune_nom="Pomerol",
+                is_same_commune=False,
+            ),
+        ]
+    }
+
+    grouped = _build_deduped_di_structures(services_detailed)
+    entries = grouped["Apprendre le français"]
+    # On-site structure is sorted first and retains Libourne / is_same_commune=True
+    assert entries[0]["nom"] == "Greta Cfa Aquitaine"
+    assert entries[0]["is_same_commune"] is True
+    assert entries[0]["commune_nom"] == "Libourne"
+    assert entries[1]["nom"] == "Asso Pomerol"
+    assert entries[1]["is_same_commune"] is False
+
+    rendered_headers: list[str] = []
+    with (
+        patch("ui.details_dialog.st.markdown", side_effect=lambda txt, **kw: rendered_headers.append(txt)),
+        patch("ui.details_dialog.st.caption"),
+    ):
+        _render_di_structure_entry(entries[0])
+        _render_di_structure_entry(entries[1])
+
+    assert ":blue-badge[Sur place]" in rendered_headers[0]
+    assert ":gray-badge[Pomerol · 1 km]" in rendered_headers[1]
+
+
+def test_association_entry_uses_lazy_popover_without_assoce_link():
+    """Association row drops assoce.fr link and loads BQ details lazily only when popover opens."""
+    from contextlib import nullcontext
+    from core.models import AssociationDetail
+    from ui.details_dialog import _render_association_entry
+
+    asso = AssociationDetail(
+        id="W332012345",
+        name="Secours Populaire Libourne",
+        commune_nom="Libourne",
+        codgeo="33243",
+        is_same_commune=True,
+        description="Aide alimentaire et vestimentaire.",
+    )
+
+    class _FakePopover:
+        def __init__(self, is_open: bool):
+            self.open = is_open
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    # 1. Closed popover: no BQ call, no assoce.fr link
+    md_closed: list[str] = []
+    with (
+        patch(
+            "ui.details_dialog.st.columns",
+            return_value=(nullcontext(), nullcontext()),
+        ),
+        patch("ui.details_dialog.st.container", return_value=nullcontext()),
+        patch(
+            "ui.details_dialog.st.markdown",
+            side_effect=lambda txt, **kw: md_closed.append(txt),
+        ),
+        patch("ui.details_dialog.st.caption"),
+        patch("ui.details_dialog.st.popover", return_value=_FakePopover(False)),
+        patch("ui.details_dialog._load_association_full_detail") as mock_load,
+    ):
+        _render_association_entry(asso, key_prefix="test_closed")
+
+    assert mock_load.call_count == 0
+    assert all("assoce.fr" not in line for line in md_closed)
+
+    # 2. Open popover: fetches BQ details and renders canonical tags
+    md_open: list[str] = []
+    with (
+        patch(
+            "ui.details_dialog.st.columns",
+            return_value=(nullcontext(), nullcontext()),
+        ),
+        patch("ui.details_dialog.st.container", return_value=nullcontext()),
+        patch(
+            "ui.details_dialog.st.markdown",
+            side_effect=lambda txt, **kw: md_open.append(txt),
+        ),
+        patch("ui.details_dialog.st.caption"),
+        patch("ui.details_dialog.st.divider"),
+        patch("ui.details_dialog.st.popover", return_value=_FakePopover(True)),
+        patch(
+            "ui.details_dialog._load_association_full_detail",
+            return_value={
+                "id": "W332012345",
+                "name": "SECOURS POPULAIRE FRANCAIS COMITE DE LIBOURNE",
+                "objet": "Venir en aide aux personnes en précarité.",
+                "commune_nom": "Libourne",
+                "code_postal": "33500",
+                "tags_normalises": ["aide alimentaire", "solidarité"],
+                "thematiques": ["Aide alimentaire"],
+            },
+        ) as mock_load_open,
+    ):
+        _render_association_entry(asso, key_prefix="test_open")
+
+    mock_load_open.assert_called_once_with("W332012345", "33243")
+    assert any(":gray-badge[aide alimentaire]" in line for line in md_open)
+    assert any(":gray-badge[solidarité]" in line for line in md_open)

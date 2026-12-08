@@ -8,6 +8,7 @@ from core.models import (
     CommuneResult,
     CommuneScoreDetail,
     AssociationDetail,
+    AssociationFullDetail,
     InclusionServiceDetail,
     InterestSearchGroupResult,
     JobOfferDetail,
@@ -229,8 +230,8 @@ def _render_refugee_associations_expander(
         header = f"{label_prefix} ({total})"
 
     with st.expander(header, expanded=show_all):
-        for asso in visible:
-            _render_association_entry(asso)
+        for idx, asso in enumerate(visible):
+            _render_association_entry(asso, key_prefix=f"ref_{cod_key}_{idx}")
         if total > default_limit:
             btn_label = (
                 f"Réduire à {default_limit} associations"
@@ -245,27 +246,151 @@ def _render_refugee_associations_expander(
             )
 
 
-def _render_association_entry(
-    asso: AssociationDetail, *, show_matched_tags: bool = False
+@st.cache_data(ttl=3600, max_entries=256, show_spinner=False)
+def _load_association_full_detail(
+    association_id: str, codgeo: str = ""
+) -> Optional[dict]:
+    """Fetch and cache full RNA V6 association details from BigQuery on demand.
+
+    Args:
+        association_id: Canonical association ID (RNA ``W...`` or ``AMALIA:...``).
+        codgeo: Optional commune INSEE code to prefer the local establishment.
+
+    Returns:
+        Raw BigQuery record dict, or ``None`` if unavailable.
+    """
+    from services.mcp_server import get_rna_rag_service
+
+    svc = get_rna_rag_service()
+    if svc is None:
+        logger.warning(
+            "RNARagService unavailable while loading association detail for %s",
+            association_id,
+        )
+        return None
+    try:
+        return svc.get_association_detail(association_id, codgeo=codgeo or None)
+    except Exception as exc:
+        logger.warning(
+            "Failed to load association detail for %s from BigQuery: %s",
+            association_id,
+            exc,
+        )
+        return None
+
+
+def _render_association_popover_body(
+    asso: AssociationDetail, full: Optional[AssociationFullDetail]
 ) -> None:
-    """Render one association row with location badge, antenne, tags, and safe RNA link."""
+    """Render structured association details inside the lazy popover."""
+    title = (full.name if full and full.name else asso.name) or asso.id
+    etab = full.nom_etablissement if full else asso.nom_etablissement
+    st.markdown(f"**{title}**")
+    if etab:
+        role = " (siège)" if (full and full.is_siege) else ""
+        st.caption(f"Établissement : {etab}{role}")
+
+    commune = (full.commune_nom if full else None) or asso.commune_nom
+    cp = full.code_postal if full else None
+    bdv = full.bdv_libelle if full else None
+    loc_parts = [
+        p
+        for p in [
+            f"{cp} {commune}".strip() if cp and commune else commune,
+            f"Bassin de vie {bdv}" if bdv else None,
+        ]
+        if p
+    ]
+    if loc_parts:
+        st.caption(f":material/location_on: {' · '.join(loc_parts)}")
+
+    objet = (full.objet if full and full.objet else None) or asso.description
+    if objet:
+        st.markdown(objet)
+
+    tags = (full.tags_normalises if full and full.tags_normalises else None) or list(
+        asso.matched_tags or []
+    )
+    if tags:
+        st.caption("Tags")
+        st.markdown(" ".join(f":gray-badge[{tg}]" for tg in tags))
+
+    if full and full.thematiques:
+        st.caption("Thématiques d'inclusion")
+        st.markdown(" ".join(f":blue-badge[{th}]" for th in full.thematiques))
+
+    if full and full.publics_cibles:
+        st.caption(f"Publics cibles : {', '.join(full.publics_cibles)}")
+
+    meta_parts: list[str] = []
+    if asso.id:
+        meta_parts.append(f"ID : `{asso.id}`")
+    if full and full.siret:
+        meta_parts.append(f"SIRET : `{full.siret}`")
+    elif full and full.siren:
+        meta_parts.append(f"SIREN : `{full.siren}`")
+    date_decla = (full.date_decla if full else None) or asso.date_decla
+    if date_decla:
+        meta_parts.append(f"Déclaration : {date_decla}")
+    if full and full.perimetre_action:
+        meta_parts.append(f"Périmètre : {full.perimetre_action}")
+    if full and full.accueil_direct_public is True:
+        meta_parts.append("Accueil direct du public")
+    if full and full.libelle_naf:
+        meta_parts.append(f"NAF : {full.libelle_naf}")
+    if meta_parts:
+        st.divider()
+        st.caption(" · ".join(meta_parts))
+
+
+def _render_association_entry(
+    asso: AssociationDetail,
+    *,
+    key_prefix: str = "asso",
+    show_matched_tags: bool = False,
+) -> None:
+    """Render one association row with location badge, antenne, tags, and lazy detail popover."""
     if asso.is_same_commune is True:
-        pill = " :blue-badge[Sur place]"
+        pill = ":blue-badge[Sur place]"
     elif asso.commune_nom:
-        pill = f" :gray-badge[{asso.commune_nom}]"
+        pill = f":gray-badge[{asso.commune_nom}]"
     else:
         pill = ""
 
+    display_name = (
+        f"{asso.name[:67].rstrip()}…" if len(asso.name) > 70 else asso.name
+    )
     etab_part = f" — *{asso.nom_etablissement}*" if asso.nom_etablissement else ""
     tags_part = (
         " " + " ".join(f":gray-badge[{tg}]" for tg in asso.matched_tags)
         if show_matched_tags and asso.matched_tags
         else ""
     )
-    url = asso.assoce_url
-    url_part = f" [↗ assoce.fr]({url})" if url else ""
 
-    st.markdown(f"• **{asso.name}**{etab_part}{pill}{tags_part}{url_part}")
+    col_title, col_actions = st.columns([8, 4], vertical_alignment="top")
+    with col_title:
+        st.markdown(f"• **{display_name}**{etab_part}{tags_part}")
+    with col_actions:
+        with st.container(
+            horizontal=True,
+            horizontal_alignment="right",
+            vertical_alignment="center",
+        ):
+            if pill:
+                st.markdown(pill, width="content")
+            pop = st.popover(
+                "Fiche",
+                icon=":material/info:",
+                type="tertiary",
+                key=f"asso_pop_{key_prefix}_{asso.id}",
+                on_change="rerun",
+            )
+            with pop:
+                if pop.open:
+                    raw = _load_association_full_detail(asso.id, asso.codgeo or "")
+                    full = AssociationFullDetail.model_validate(raw) if raw else None
+                    _render_association_popover_body(asso, full)
+
     if asso.description:
         st.caption(f"&nbsp;&nbsp;&nbsp;&nbsp;{asso.description}")
 
@@ -295,12 +420,29 @@ def _build_deduped_di_structures(
                     "lien_source": srv.lien_source,
                     "distance_km": getattr(srv, "distance_km", None),
                     "commune_nom": getattr(srv, "commune_nom", "") or "",
+                    "is_same_commune": getattr(srv, "is_same_commune", None),
                     "services": [],
                 }
-            elif getattr(srv, "distance_km", None) is not None:
-                curr_dist = struct_map[struct_key]["distance_km"]
-                if curr_dist is None or srv.distance_km < curr_dist:
-                    struct_map[struct_key]["distance_km"] = srv.distance_km
+            else:
+                srv_same = getattr(srv, "is_same_commune", None)
+                srv_dist = getattr(srv, "distance_km", None)
+                curr_same = struct_map[struct_key].get("is_same_commune")
+                curr_dist = struct_map[struct_key].get("distance_km")
+                # Prefer an on-site delivery over a neighboring one, then shortest distance
+                is_closer = (
+                    (srv_same is True and curr_same is not True)
+                    or (
+                        srv_dist is not None
+                        and (curr_dist is None or srv_dist < curr_dist)
+                        and not (curr_same is True and srv_same is not True)
+                    )
+                )
+                if is_closer:
+                    struct_map[struct_key]["distance_km"] = srv_dist
+                    struct_map[struct_key]["commune_nom"] = (
+                        getattr(srv, "commune_nom", "") or ""
+                    )
+                    struct_map[struct_key]["is_same_commune"] = srv_same
 
             svc_label = srv.name
             if svc_label and not any(
@@ -320,6 +462,7 @@ def _build_deduped_di_structures(
         grouped_structs[thematique] = sorted(
             struct_map.values(),
             key=lambda item: (
+                0 if item.get("is_same_commune") is True else 1,
                 item["distance_km"]
                 if item.get("distance_km") is not None
                 else 999,
@@ -338,7 +481,8 @@ def _render_di_structure_entry(struct_data: dict) -> None:
     )
     dist_val = struct_data.get("distance_km")
     commune_val = struct_data.get("commune_nom")
-    if dist_val == 0:
+    is_same = struct_data.get("is_same_commune")
+    if is_same is True or dist_val == 0:
         pill = " :blue-badge[Sur place]"
     elif dist_val is not None:
         pill = (
@@ -347,7 +491,7 @@ def _render_di_structure_entry(struct_data: dict) -> None:
             else f" :gray-badge[{dist_val} km]"
         )
     else:
-        pill = ""
+        pill = f" :gray-badge[{commune_val}]" if commune_val else ""
 
     header_text = f"• **{struct_data['nom']}**{pill}{url_part}"
     if struct_data.get("presentation_structure"):
@@ -391,7 +535,7 @@ def render_inclusion_guichet_unique(commune: CommuneResult, h: Optional[str]) ->
     all_themes = sorted(set(di_by_theme.keys()) | set(assos_by_theme.keys()))
 
     if all_themes:
-        for thematique in all_themes:
+        for t_idx, thematique in enumerate(all_themes):
             di_structs = di_by_theme.get(thematique, [])
             assos_list = assos_by_theme.get(thematique, [])
             total_count = len(di_structs) + len(assos_list)
@@ -406,8 +550,10 @@ def render_inclusion_guichet_unique(commune: CommuneResult, h: Optional[str]) ->
                     if di_structs:
                         st.divider()
                     st.caption("**Associations locales**")
-                    for asso in assos_list:
-                        _render_association_entry(asso)
+                    for idx, asso in enumerate(assos_list):
+                        _render_association_entry(
+                            asso, key_prefix=f"inc_{commune.codgeo}_{t_idx}_{idx}"
+                        )
     elif inc_data.services_grouped:
         for thematique, names in sorted(inc_data.services_grouped.items()):
             items = sorted({name for name in names if pd.notna(name)})
@@ -444,7 +590,7 @@ def render_inclusion_guichet_unique(commune: CommuneResult, h: Optional[str]) ->
     # 3. Besoins spécifiques et centres d'intérêt (1 expander par Recherche structurée)
     st.markdown("##### Besoins spécifiques & centres d'intérêt")
     if inc_data.asso_centres_interet_groups:
-        for grp in inc_data.asso_centres_interet_groups:
+        for g_idx, grp in enumerate(inc_data.asso_centres_interet_groups):
             if grp.total_bdv_count > len(grp.associations):
                 header = (
                     f"{grp.label} ({len(grp.associations)} affichées "
@@ -457,8 +603,12 @@ def render_inclusion_guichet_unique(commune: CommuneResult, h: Optional[str]) ->
                     st.caption("Aucune association correspondante dans le Bassin de Vie.")
                 else:
                     show_tags = len(grp.tags) > 1
-                    for asso in grp.associations:
-                        _render_association_entry(asso, show_matched_tags=show_tags)
+                    for idx, asso in enumerate(grp.associations):
+                        _render_association_entry(
+                            asso,
+                            key_prefix=f"ci_{commune.codgeo}_{g_idx}_{idx}",
+                            show_matched_tags=show_tags,
+                        )
     elif h and asso_status in {None, EnrichmentStatus.PENDING.value} and not is_snapshot:
         st.caption("Chargement des centres d'intérêt…")
     elif not all_themes:
@@ -468,6 +618,9 @@ def render_inclusion_guichet_unique(commune: CommuneResult, h: Optional[str]) ->
         )
     else:
         st.caption("Aucune recherche de centre d'intérêt renseignée.")
+
+    # Reserve bottom scroll room so the last association popover opens comfortably
+    st.space(220)
 
 
 def render_associations_enrichment(commune: CommuneResult, h: Optional[str]):
@@ -489,10 +642,14 @@ def render_associations_enrichment(commune: CommuneResult, h: Optional[str]):
                 label_prefix="**Intégration des réfugiés & migrants**",
             )
         if inc_data.asso_inclusion_list_by_cat:
-            for cat, asso_list in sorted(inc_data.asso_inclusion_list_by_cat.items()):
+            for c_idx, (cat, asso_list) in enumerate(
+                sorted(inc_data.asso_inclusion_list_by_cat.items())
+            ):
                 with st.expander(f"**{cat}** ({len(asso_list)})", expanded=False):
-                    for asso in asso_list:
-                        _render_association_entry(asso)
+                    for idx, asso in enumerate(asso_list):
+                        _render_association_entry(
+                            asso, key_prefix=f"leg_{commune.codgeo}_{c_idx}_{idx}"
+                        )
     else:
         bg_res = odis_get_bg_result(h) if h else None
         status_data = (

@@ -9,7 +9,7 @@ restoration and form submission all use the same mapping.
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Collection, Mapping, MutableMapping
 import logging
 import re
 from typing import Any, Optional
@@ -32,6 +32,58 @@ _LEGACY_WALDEC_CODE_RE = re.compile(r"^\d{6}$")
 FORM_INITIALIZED_KEY = "_form_state_initialized"
 EDITOR_SOURCE_HASH_KEY = "_criteria_editor_source_hash"
 EDITOR_WIDGET_KEYS = ("ui_commune",)
+
+# Whitelist of user-facing form fields that AI Auto-Detection is allowed to
+# hydrate. Internal, organization-level, individual weight, and legacy fields
+# are excluded so LLM default values never clobber org defaults or weight profiles.
+AUTODETECT_ALLOWED_FIELDS: frozenset[str] = frozenset(
+    {
+        "commune_actuelle",
+        "commune_pressentie",
+        "loc_search_area",
+        "loc_search_code",
+        "nb_adultes",
+        "nb_enfants",
+        "classe_enfants",
+        "codes_metiers",
+        "codes_formations",
+        "recherche_siae",
+        "inc_services_selection",
+        "inc_asso_add_selection",
+        "inc_asso_add_groups",
+        "hebergement_cible",
+        "logement",
+        "type_logement",
+        "besoin_sante",
+        "freq_retour",
+        "target_city_size",
+        "notes_qualitatives",
+        "weight_profile",
+    }
+)
+
+
+def _resolve_target_city_size_option(raw: Any) -> Optional[str]:
+    """Resolve a raw city size label (with or without emoji) to a canonical option.
+
+    Args:
+        raw: Candidate city size label string.
+
+    Returns:
+        Canonical label from ``cfg.TARGET_CITY_SIZE_OPTIONS``, or ``None`` if invalid.
+    """
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if cleaned in cfg.CITY_SIZE_MAPPING:
+        return cleaned
+    lowered = cleaned.lower()
+    for option in cfg.TARGET_CITY_SIZE_OPTIONS:
+        # Match against the text portion after the leading emoji/space.
+        option_text = option.split(" ", 1)[-1].strip().lower()
+        if lowered == option.lower() or lowered == option_text:
+            return option
+    return None
 
 
 def _safe_option(value: str) -> str:
@@ -230,6 +282,7 @@ class FormState:
         app_data: Mapping[str, Any] | None = None,
         overwrite: bool = True,
         exclude_unset: bool = True,
+        allowed_fields: Optional[Collection[str]] = None,
     ) -> None:
         """Load defaults, AI criteria or a shared search into widget state.
 
@@ -245,6 +298,10 @@ class FormState:
         else:
             values = dict(vars(criteria))
 
+        if allowed_fields is not None:
+            allowed_set = set(allowed_fields)
+            values = {k: v for k, v in values.items() if k in allowed_set}
+
         bundle = app_data or self.state.get("app_data", {})
 
         for field, key in self.FIELD_KEYS.items():
@@ -259,6 +316,43 @@ class FormState:
                 value = str(code) if code is not None else None
             elif field == "type_logement":
                 value = _code(value)
+            elif field == "freq_retour":
+                if value not in cfg.FREQ_RETOUR_OPTIONS:
+                    logger.warning(
+                        "Ignoring invalid freq_retour '%s' during form hydration",
+                        value,
+                    )
+                    continue
+            elif field == "nb_adultes":
+                if value not in cfg.NOMBRE_ADULTES_OPTIONS:
+                    clamped = max(
+                        min(cfg.NOMBRE_ADULTES_OPTIONS),
+                        min(int(value), max(cfg.NOMBRE_ADULTES_OPTIONS)),
+                    )
+                    logger.warning(
+                        "Clamping out-of-range nb_adultes '%s' to '%s'",
+                        value,
+                        clamped,
+                    )
+                    value = clamped
+            elif field == "nb_enfants":
+                if value not in cfg.NOMBRE_ENFANTS_OPTIONS:
+                    clamped = max(
+                        min(cfg.NOMBRE_ENFANTS_OPTIONS),
+                        min(int(value), max(cfg.NOMBRE_ENFANTS_OPTIONS)),
+                    )
+                    logger.warning(
+                        "Clamping out-of-range nb_enfants '%s' to '%s'",
+                        value,
+                        clamped,
+                    )
+                    value = clamped
+            elif field == "weight_profile":
+                valid_profiles = set(cfg.WEIGHT_PROFILES.keys()) | {
+                    "Profil personnalisé"
+                }
+                if value not in valid_profiles:
+                    continue
             elif field == "notes_qualitatives" and isinstance(value, list):
                 value = "\n".join(str(item) for item in value)
             self._put(key, value, overwrite=overwrite)
@@ -296,17 +390,27 @@ class FormState:
                 continue
             self._clear_dynamic(key_base)
             for index, item in enumerate(values[field]):
+                if field == "classe_enfants" and item not in cfg.CLASSES_SCOLAIRES:
+                    logger.warning(
+                        "Ignoring invalid classe_enfants '%s' during form hydration",
+                        item,
+                    )
+                    continue
                 value = _codes(item) if field != "classe_enfants" else item
                 self._put(f"{key_base}_{index}", value, overwrite=True)
 
-        area = values.get("loc_search_area", SearchAreaLevel.DEPARTEMENT)
-        self._put("ui_loc_search_area", area, overwrite=overwrite)
-        codes = _codes(values.get("loc_search_code", []))
-        area_str = str(area).lower()
-        if area == SearchAreaLevel.REGION or area_str == "region":
-            self._put("ui_mobility_region", codes, overwrite=overwrite)
-        elif area == SearchAreaLevel.DEPARTEMENT or area_str == "departement":
-            self._put("ui_mobility_dept", codes, overwrite=overwrite)
+        if "loc_search_area" in values or "loc_search_code" in values:
+            area = values.get("loc_search_area", SearchAreaLevel.DEPARTEMENT)
+            self._put("ui_loc_search_area", area, overwrite=overwrite)
+            codes = _codes(values.get("loc_search_code", []))
+            area_str = str(area).lower()
+            if area == SearchAreaLevel.REGION or area_str == "region":
+                self._put("ui_mobility_region", codes, overwrite=overwrite)
+            elif area == SearchAreaLevel.DEPARTEMENT or area_str == "departement":
+                self._put("ui_mobility_dept", codes, overwrite=overwrite)
+        else:
+            area = None
+            codes = []
 
         pressentie = values.get("commune_pressentie")
         if pressentie is not None:
@@ -356,11 +460,33 @@ class FormState:
         )
         resolved_range = None
         if isinstance(raw_size, (list, tuple)) and len(raw_size) >= 2:
-            resolved_range = (str(raw_size[0]), str(raw_size[-1]))
+            start_opt = _resolve_target_city_size_option(raw_size[0])
+            end_opt = _resolve_target_city_size_option(raw_size[-1])
+            if start_opt and end_opt:
+                resolved_range = (start_opt, end_opt)
+            else:
+                logger.warning(
+                    "Ignoring invalid target_city_size range %r during form hydration",
+                    raw_size,
+                )
         elif isinstance(raw_size, (list, tuple)) and len(raw_size) == 1:
-            resolved_range = (str(raw_size[0]), str(raw_size[0]))
-        elif isinstance(raw_size, str) and raw_size in cfg.CITY_SIZE_MAPPING:
-            resolved_range = (raw_size, raw_size)
+            single_opt = _resolve_target_city_size_option(raw_size[0])
+            if single_opt:
+                resolved_range = (single_opt, single_opt)
+            else:
+                logger.warning(
+                    "Ignoring invalid target_city_size %r during form hydration",
+                    raw_size,
+                )
+        elif isinstance(raw_size, str):
+            single_opt = _resolve_target_city_size_option(raw_size)
+            if single_opt:
+                resolved_range = (single_opt, single_opt)
+            else:
+                logger.warning(
+                    "Ignoring invalid target_city_size '%s' during form hydration",
+                    raw_size,
+                )
         elif "target_population_a" in values and "target_population_d" in values:
             a = values["target_population_a"]
             d = values["target_population_d"]
@@ -737,10 +863,15 @@ def apply_logged_in_org_defaults(defaults: dict[str, Any]) -> None:
 
 
 def apply_search_criteria_to_ui(
-    criteria: Any, app_data: Optional[dict[str, Any]] = None
+    criteria: Any,
+    app_data: Optional[dict[str, Any]] = None,
+    *,
+    allowed_fields: Optional[Collection[str]] = None,
 ) -> None:
     """Hydrate form widgets from AI extraction or a shared-search snapshot."""
-    FormState(st.session_state).hydrate(criteria, app_data=app_data)
+    FormState(st.session_state).hydrate(
+        criteria, app_data=app_data, allowed_fields=allowed_fields
+    )
 
 
 def initialize_session_state() -> None:

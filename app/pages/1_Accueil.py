@@ -337,9 +337,13 @@ else:
                 type="primary",
                 width="stretch",
             ):
-                # Apply the criteria to the UI session states
+                # Apply the criteria to the UI session states (whitelist prevents
+                # LLM default values from overwriting org defaults or weights)
+                from ui.form_state import AUTODETECT_ALLOWED_FIELDS
+
                 data_loader.apply_search_criteria_to_ui(
-                    st.session_state[analysis_key]["criteria"]
+                    st.session_state[analysis_key]["criteria"],
+                    allowed_fields=AUTODETECT_ALLOWED_FIELDS,
                 )
 
                 # Reset the dialog state for next time
@@ -356,7 +360,7 @@ else:
                     <div style="font-size: 3rem; margin-bottom: 15px;">⚡️</div>
                     <h3 style="font-weight: bold; font-size: 1.5rem; margin-bottom: 10px;">Auto Détection</h3>
                     <div style="font-size: 1.1rem; margin-bottom: 20px;">
-                        Copiez-collez un email ou un document texte décrivant la situation et les besoins de la personne accompagnée, on essaiera de pré-remplire le fomulaire pour vous.
+                        Copiez-collez un email ou un document texte décrivant la situation et les besoins de la personne accompagnée, on essaiera de pré-remplir le formulaire pour vous.
                     </div>
                 </div>
             </div>

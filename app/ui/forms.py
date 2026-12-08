@@ -85,12 +85,7 @@ def render_localisation_form(app_data: dict[str, Any]) -> None:
 
     st.divider()
 
-    freq_options = [
-        "1 fois/semaine",
-        "1 fois/mois",
-        "1 fois/an",
-        "Pas d'attache particulière",
-    ]
+    freq_options = cfg.FREQ_RETOUR_OPTIONS
     if "ui_freq_retour" not in st.session_state:
         st.session_state["ui_freq_retour"] = "1 fois/mois"
 

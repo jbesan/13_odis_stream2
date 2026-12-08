@@ -74,7 +74,7 @@ def test_thinking_levels_preserved():
     assert settings.router.temperature == 0.0
 
     assert settings.interviewer.thinking == "medium"
-    assert settings.interviewer.temperature == 0.7
+    assert settings.interviewer.temperature == 0.0
 
     assert settings.ts_agent.thinking is False
     assert settings.ts_agent.temperature == 0.0

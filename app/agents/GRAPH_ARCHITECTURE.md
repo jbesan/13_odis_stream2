@@ -131,11 +131,11 @@ Each expert card persists `expert_sources` alongside its Markdown. The UI render
 
 ### 🧪 Integration Testing
 Tested and verified via:
-- [test_direct_answer.py](file:///Users/jacques/dev/13_odis_stream2/tests/unit/test_direct_answer.py): Asserts direct-answer bypass plus the coordinator-to-synthesizer route handoff.
-- [test_swarm_plan_validation.py](file:///Users/jacques/dev/13_odis_stream2/tests/unit/test_swarm_plan_validation.py): Rejects invalid routing and Capability ownership combinations.
-- [test_graph_run_contract.py](file:///Users/jacques/dev/13_odis_stream2/tests/unit/test_graph_run_contract.py): Verifies snapshots, attempts, stale-write rejection, timeout, and cancellation.
-- [test_capability_registry.py](file:///Users/jacques/dev/13_odis_stream2/tests/unit/test_capability_registry.py): Verifies CapabilitySpec parsing, validation, and CapabilityRegistry behavior.
-- [test_capabilities_migration_baseline.py](file:///Users/jacques/dev/13_odis_stream2/tests/unit/test_capabilities_migration_baseline.py): Verifies expert prompt stability without duplicate SKILL_INSTRUCTIONS and runtime capability wiring.
+- [test_direct_answer.py](../../tests/unit/test_direct_answer.py): Asserts direct-answer bypass plus the coordinator-to-synthesizer route handoff.
+- [test_swarm_plan_validation.py](../../tests/unit/test_swarm_plan_validation.py): Rejects invalid routing and Capability ownership combinations.
+- [test_graph_run_contract.py](../../tests/unit/test_graph_run_contract.py): Verifies snapshots, attempts, stale-write rejection, timeout, and cancellation.
+- [test_capability_registry.py](../../tests/unit/test_capability_registry.py): Verifies CapabilitySpec parsing, validation, and CapabilityRegistry behavior.
+- [test_capabilities_migration_baseline.py](../../tests/unit/test_capabilities_migration_baseline.py): Verifies expert prompt stability without duplicate SKILL_INSTRUCTIONS and runtime capability wiring.
 
 ### 🔧 Pydantic AI Upgrade & Tool Grounding Support
 * **Per-run Web Grounding Tool**: Domain experts no longer combine PydanticAI's native `WebSearch` capability with custom tools. Capabilities declare tools directly (including `search_web_batch_tool`), which `CapabilityRegistry.build_capabilities_for_expert` compiles into per-run `Capability` instances passed to `Agent.run`. The wrapper makes one direct `google-genai` `generate_content` call for the complete batch with Gemini's native Google Search grounding, and returns compact typed findings plus provider URLs and grounding supports.
@@ -153,23 +153,23 @@ Tested and verified via:
 The legacy multi-turn Interviewer has been replaced by a standalone **one-shot PydanticAI agent** that supports **state re-injection**.
 - **Role**: Extract `SearchCriterias` from unstructured text.
 - **Memory**: Supports memory injection via the `ODISContextBuilder`, allowing it to "see" previously identified criteria in its system prompt.
-- **Location**: [interviewer.py](file:///Users/jacques/dev/13_odis_stream2/app/agents/interviewer.py)
+- **Location**: [interviewer.py](interviewer.py)
 - **Trigger**: Direct UI call via `run_autodetect_safe`.
 - **Benefit**: Zero state management overhead for the UI while maintaining context awareness.
 
 ### 2. Context Blocks Registry & Renderer (Decoupled from legacy ACL)
-The legacy `odis_visibility` tags on Pydantic models are deprecated (see [AGENT_CONTEXTS.md](file:///Users/jacques/dev/13_odis_stream2/app/agents/AGENT_CONTEXTS.md)). Context injection is now powered by a modular, typed block system:
+The legacy `odis_visibility` tags on Pydantic models are deprecated (see [AGENT_CONTEXTS.md](AGENT_CONTEXTS.md)). Context injection is now powered by a modular, typed block system:
 - **Core Blocks**: `core.briefing`, `core.criteria`, and `core.commune_identity` are always injected in a fixed, stable order, ensuring deterministic prompt prefix caching.
 - **Domain Blocks**: `commune.housing`, `commune.mobility`, `commune.healthcare`, etc. are declared in capability frontmatters (`contexts: [...]`), formatted deterministically by `context_renderer.py`, and resolved via `context_blocks.py`.
 - **Zero Network Triggers**: Rendering is purely in-memory and deterministic, preserving Gemini prompt cache prefixes across runs.
 
 ### 3. Swarm Prompt DRY Design
-To prevent prompt duplication and avoid exposing internal system code names (like `ODIS`), agent prompt generation is centralized via `get_swarm_boilerplate(agent_type)` in [agent_config.py](file:///Users/jacques/dev/13_odis_stream2/app/agents/agent_config.py). 
+To prevent prompt duplication and avoid exposing internal system code names (like `ODIS`), agent prompt generation is centralized via `get_swarm_boilerplate(agent_type)` in [agent_config.py](agent_config.py). 
 - **Roles & Context**: It unifies system prompts by family (expert, coordinator, synthesizer), explicitly establishing the context of collaboration where the final user is a human Social Worker accompanying a beneficiary.
 - **Token Efficiency**: It keeps agent prompts clean and concise, avoiding redundant context and reducing token usage.
 
 ### 4. Native BigQuery Vector Search (`ML.DISTANCE`)
 For RAG-based search of inclusion-relevant associations, ODIS uses native BigQuery vector distance metrics instead of local Python-side calculations:
-- **Database-Level Distance**: In `get_associations_semantic` in [rna_rag.py](file:///Users/jacques/dev/13_odis_stream2/app/services/rna_rag.py), the query embedding is generated via Vertex AI, L2-normalized, and passed to BigQuery, which calculates similarity natively using `1.0 - ML.DISTANCE(..., 'COSINE')`.
+- **Database-Level Distance**: In `get_associations_semantic` in [rna_rag.py](../services/rna_rag.py), the query embedding is generated via Vertex AI, L2-normalized, and passed to BigQuery, which calculates similarity natively using `1.0 - ML.DISTANCE(..., 'COSINE')`.
 - **Minimal Network Overhead**: This avoids transferring large float arrays (representing candidate embeddings) over the network for local NumPy dot-product comparisons, minimizing memory footprint and network latency.
 - **Search Query Optimization**: To prevent geographical words from diluting semantic match scores, expert tools enforce a strict rule instructing LLMs not to include the city name in the query. Partitioning and filtering are handled via `codgeo` at the SQL level.

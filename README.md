@@ -7,7 +7,7 @@
 
 ## 🎯 Contexte et Objectifs du Projet
 
-Ce projet, surnommé **"Stream 2"**, est un prototype fonctionnel explorant une approche de **"recherche inversée"** pour l'aide à la relocalisation des personnes et familles accompagnées par des structures d'insertion comme le programme [J'accueille](https://www.jaccueille.fr/) de [SINGA](https://www.singafrance.com/).
+Ce projet, surnommé **"Stream 2"**, est un outil né comme prototype et aujourd'hui utilisé en production par des structures partenaires. Il explore une approche de **"recherche inversée"** pour l'aide à la relocalisation des personnes et familles accompagnées par des structures d'insertion comme le programme [J'accueille](https://www.jaccueille.fr/) de [SINGA](https://www.singafrance.com/).
 
 Il s'inscrit en complément du projet principal [13_odis](https://github.com/dataforgoodfr/13_odis) (ou "Stream 1"), qui se concentre sur l'exploration et la comparaison d'indicateurs pour une commune déjà sélectionnée.
 
@@ -82,7 +82,7 @@ Ce prototype a un triple objectif :
     ```
 
 6.  **Mettre à jour/Exécuter le pipeline d'ingestion (Optionnel) :**
-    Pour recharger et mettre à jour les données (notamment depuis l'API Odace), consultez la documentation détaillée dans le [README du pipeline](file:///Users/jacques/dev/13_odis_stream2/pipeline/PIPELINE_ARCHITECTURE.md).
+    Pour recharger et mettre à jour les données (notamment depuis l'API Odace), consultez la documentation détaillée dans le [README du pipeline](./pipeline/README.md) et son [architecture](./pipeline/PIPELINE_ARCHITECTURE.md).
 
 ### 🔐 Authentification et Profils Partenaires
 
@@ -91,7 +91,7 @@ L'application intègre une gestion d'utilisateurs et de profils d'organisations 
 * **Développement local (Bypass) :** Par défaut, l'authentification est désactivée en local pour simplifier le développement (un utilisateur `jacques-local` de l'organisation `jaccueille` est injecté).
 * **Forcer l'authentification en local :** Pour tester la mire de connexion en local, lancez l'application avec la variable d'environnement `ODIS_FORCE_AUTH` :
   ```bash
-  ODIS_FORCE_AUTH=True streamlit run app/1_Accueil.py
+  ODIS_FORCE_AUTH=True uv run streamlit run app/main.py
   ```
 * **Autorisation OIDC en Cloud Run :** L'identité Google est authentifiée par Streamlit, puis autorisée par l'application avec le secret Secret Manager `OIDC_AUTHORIZATION_POLICY_JSON`. Le secret doit contenir uniquement les deux objets suivants, qui associent chaque domaine ou adresse autorisée à un profil d'organisation existant :
   ```json
@@ -115,14 +115,14 @@ Le calcul s'effectue en deux phases principales :
 1. **Pre-scoring (Offline) :** Calcul et normalisation (scaling par quantiles) des indicateurs territoriaux statiques (logement, démographie, équipements).
 2. **Live-scoring (Online) :** Calcul dynamique en fonction du profil saisi (opportunités d'emploi directes, centres de formation, structures de santé spécifiques, proximité et bonus EPCI).
 
-Pour plus de détails sur la logique d'enrichissement par bassin de vie (Boost opportunité), les baselines obligatoires, la normalisation par centiles ou la liste complète des 45 indicateurs, consultez la [Documentation du Scoring](./SCORING.md).
+Pour plus de détails sur la logique d'enrichissement par bassin de vie (Boost opportunité), les baselines obligatoires, la normalisation par centiles ou la liste complète des 57 indicateurs, consultez la [Documentation du Scoring](./SCORING.md).
 
 ## 🛡️ Qualité et Robustesse (Spec-Driven Development)
 
 Le projet suit une approche rigoureuse de développement piloté par les spécifications (SDD) et le typage statique :
 
 - **Typage Strict (Ty)** : Le codebase utilise `ty` comme vérificateur de types statiques officiel. Toutes les fonctions sont annotées et les modèles Pydantic assurent la validation des données à l'exécution.
-- **Tests Automatisés (Pytest)** : Une suite de plus de 100 tests unitaires et d'intégration couvre le moteur de scoring, les agents pydantic-graph et les composants UI.
+- **Tests Automatisés (Pytest)** : Une suite d'environ 950 tests (unitaires, pipeline, intégration et bout-en-bout) couvre le moteur de scoring, le pipeline de données, les agents pydantic-graph et les composants UI.
 - **Documentation Narrative** : Chaque changement majeur est documenté dans le `walkthrough.md` et le [guide d'architecture](./PROJECT_ARCHITECTURE.md).
 
 ## 🛠️ Stack Technique
@@ -133,42 +133,60 @@ Le projet suit une approche rigoureuse de développement piloté par les spécif
 - **Scoring & Normalisation :** [Scikit-learn](https://scikit-learn.org/)
 - **Cartographie Interactive :** [Pydeck](https://deckgl.readthedocs.io/) & Deck.gl (Rendu vectoriel haute performance)
 - **Graphiques :** [Plotly Express](https://plotly.com/python/plotly-express/)
-- **Infrastructures Cloud :** [Google BigQuery](https://cloud.google.com/bigquery) (Stockage & Vector Search) et [Vertex AI](https://cloud.google.com/vertex-ai) (Embeddings Multimodal) pour le moteur de recherche d'associations (RAG).
+- **Infrastructures Cloud :** [Google BigQuery](https://cloud.google.com/bigquery) (Stockage & Vector Search) et [Vertex AI](https://cloud.google.com/vertex-ai) (embeddings `gemini-embedding-001`, 768 dimensions) pour le moteur de recherche d'associations (RAG).
 
 ## 📂 Structure du Projet
 
 ```text
 app/
-├── 1_Accueil.py            # Point d'entrée principal Streamlit
-├── config.py               # Configuration et constantes
-├── scores_config.yaml      # Paramétrage des critères de scoring
-├── core/                   # Logique métier ODIS
-│   ├── scoring.py          # Moteur de calcul (Normalisation, Pondération)
-│   ├── models.py           # Modèles de données Pydantic (SearchCriterias, etc.)
-│   ├── maps_deck.py        # Moteur cartographique Pydeck / Deck.gl
-│   └── pdf_generator.py    # Génération de rapports PDF FPDF2
-├── ui/                     # Interface et Composants
-│   ├── components.py       # Fragments UI et formulaires
-│   ├── charts.py           # Graphiques Plotly
-│   └── feedback.py         # Module de collecte de retours
-├── utils/                  # Services transverses
-│   ├── data_loader.py      # Chargement et cache des données (Parquet/BigQuery)
-│   ├── auth.py             # Authentification OIDC et contrôle d'accès
-│   └── common.py           # Fonctions utilitaires
-├── agents/                 # Écosystème Multi-Agent (pydantic-graph)
+├── main.py                 # Point d'entrée Streamlit (auth, routage, liens partagés)
+├── server_boot.py          # Pré-chauffe au démarrage du conteneur (sync GCS, caches)
+├── config.py               # Configuration, profils de poids, profils d'organisation
+├── scores_config.yaml      # Catalogue des 57 critères de scoring
+├── pages/                  # Pages Streamlit
+│   ├── 1_Accueil.py        # Accueil et saisie en langage naturel
+│   ├── 2_Formulaire.py     # Saisie guidée du projet de vie
+│   ├── 3_Resultats.py      # Carte, classement, analyses
+│   └── 4_Analytics.py      # Tableau de bord administrateur
+├── core/                   # Logique métier
+│   ├── scoring.py          # Moteur de scoring déterministe
+│   ├── models.py           # Modèles Pydantic (SearchCriterias, CommuneResult, ...)
+│   ├── postscoring.py      # Enrichissements asynchrones après scoring
+│   ├── hydration.py        # Chargement des associations, services et offres par commune
+│   ├── maps_deck.py        # Cartographie Pydeck / Deck.gl
+│   └── pdf_generator.py    # Rapport PDF (fpdf2)
+├── services/               # Orchestration et intégrations
+│   ├── search_controller.py # Exécution d'une recherche et publication des résultats
+│   ├── app_session.py      # État de session
+│   ├── share_service.py    # Liens de partage (snapshots GCS)
+│   ├── rna_rag.py          # Recherche d'associations (BigQuery + embeddings)
+│   ├── telemetry.py        # Événements d'usage BigQuery
+│   └── mcp_*.py            # Serveurs MCP (scoring, France Travail, Data Inclusion)
+├── ui/                     # Composants d'interface
+│   ├── forms.py, form_state.py     # Formulaire et état des widgets
+│   ├── results.py, map_vector.py   # Liste de résultats et carte
+│   ├── details_dialog.py           # Fiche « En savoir plus »
+│   ├── ai_analysis_dialog.py       # Analyse IA et questions complémentaires
+│   └── page_shell.py               # Enveloppe commune des pages
+├── agents/                 # Système multi-agent (pydantic-graph)
 │   ├── graph.py            # Graphe d'orchestration (MapReduce)
-│   ├── interviewer.py      # Agent d'extraction de profil (One-shot)
-│   ├── scorer.py           # Agent d'analyse de scores
-│   ├── scout.py            # Agent de recherche locale (Maps)
-│   └── ...                 # Autres agents experts (Web, JobHunter, etc.)
-└── pages/                  # Pages Streamlit secondaires
-    ├── 2_Formulaire.py     # Saisie manuelle du projet
-    └── 3_Resultats.py      # Recherche et visualisation
+│   ├── ts_agent.py         # Coordinateur (chef de projet)
+│   ├── *_expert.py, job_hunter.py  # 6 experts thématiques
+│   ├── synthesizer.py, refiner.py, interviewer.py
+│   ├── comparator.py, ccas_worker.py # Workers déterministes (0 token)
+│   └── capabilities/       # Fiches de capacités en Markdown (outils, contextes, consignes)
+└── utils/                  # Services transverses
+    ├── data_loader.py      # Chargement et cache du bundle de données
+    ├── data_sync.py        # Téléchargement vérifié de la release GCS
+    └── auth.py, oidc_policy.py # Authentification OIDC et autorisation
+
+pipeline/                   # ETL hors ligne (ingestion, build, prescoring, publication GCS)
+tests/                      # unit/, integration/, e2e/, evals/
 ```
 
 ## 🤖 Interface AI Agent (Assistant ODIS 2.0)
 
-L'Assistant ODIS 2.0 est une interface de conversation en langage naturel conçue pour simplifier le travail de diagnostic social. Il repose sur une architecture multi-agent innovante (v6.0) :
+L'Assistant ODIS 2.0 est une interface de conversation en langage naturel conçue pour simplifier le travail de diagnostic social. Il repose sur une architecture multi-agent :
 
 ### Architecture Multi-Agent (pydantic-graph)
 
@@ -213,7 +231,6 @@ Ce prototype est une base solide qui peut être grandement améliorée :
   - **Affiner les Critères :** Travailler avec des travailleurs sociaux pour affiner la liste des critères et leur pertinence.
 
 - **💻 Technique & UX :**
-- **Performance :** Optimisation du rendu cartographique via un cutoff automatique à 1 000 polygones (Top 1000) pour garantir la fluidité sur tous les terminaux.
 - **Design UI/UX :** Améliorer le design visuel, la mise en page et l'ergonomie sur mobile.
 
 ## ⚖️ Licence

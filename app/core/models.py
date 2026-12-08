@@ -858,6 +858,53 @@ class AssociationDetail(BaseModel):
     model_config = ConfigDict(populate_by_name=True, arbitrary_types_allowed=True)
 
 
+class AssociationFullDetail(BaseModel):
+    """Full association profile fetched lazily from BigQuery RNA V6 for the UI popover."""
+
+    id: str = Field(..., description="Identifiant unique (RNA W... ou AMALIA:...)")
+    name: str = Field(..., description="Titre complet de l'association")
+    nom_etablissement: Optional[str] = Field(
+        None, description="Nom d'établissement / antenne"
+    )
+    is_siege: Optional[bool] = Field(None, description="True si établissement siège")
+    objet: Optional[str] = Field(None, description="Objet social complet")
+    commune_nom: Optional[str] = Field(None, description="Commune d'implantation")
+    code_postal: Optional[str] = Field(None, description="Code postal")
+    bdv_libelle: Optional[str] = Field(None, description="Bassin de vie")
+    siren: Optional[str] = Field(None, description="Numéro SIREN")
+    siret: Optional[str] = Field(None, description="Numéro SIRET établissement")
+    date_decla: Optional[str] = Field(
+        None, description="Date de dernière déclaration (YYYY-MM-DD)"
+    )
+    date_publi: Optional[str] = Field(
+        None, description="Date de publication JO (YYYY-MM-DD)"
+    )
+    libelle_naf: Optional[str] = Field(None, description="Libellé activité NAF")
+    waldec_label: Optional[str] = Field(
+        None, description="Classification WALDEC hiérarchique"
+    )
+    tranche_effectifs: Optional[str] = Field(
+        None, description="Code tranche d'effectifs SIRENE"
+    )
+    tags_normalises: List[str] = Field(
+        default_factory=list, description="Tags canoniques RNA V6"
+    )
+    thematiques: List[str] = Field(
+        default_factory=list, description="Thématiques d'inclusion RNA V6"
+    )
+    publics_cibles: List[str] = Field(
+        default_factory=list, description="Publics cibles identifiés"
+    )
+    accueil_direct_public: Optional[bool] = Field(
+        None, description="Indique si l'association accueille directement le public"
+    )
+    perimetre_action: Optional[str] = Field(
+        None, description="Périmètre d'action (local, départemental, national...)"
+    )
+
+    model_config = ConfigDict(populate_by_name=True, arbitrary_types_allowed=True)
+
+
 class InterestSearchGroupResult(BaseModel):
     """Hydrated BDV associations corresponding to a structured interest search."""
 
@@ -921,11 +968,15 @@ class InclusionServiceDetail(BaseModel):
     )
     commune_nom: Optional[str] = Field(
         None,
-        description="Commune d'implantation de la structure",
+        description="Commune où est délivré le service (fallback: commune de la structure)",
     )
     code_postal: Optional[str] = Field(
         None,
-        description="Code postal de la structure",
+        description="Code postal du lieu du service (fallback: code postal de la structure)",
+    )
+    is_same_commune: Optional[bool] = Field(
+        None,
+        description="Indique si le service est situé dans la commune analysée",
     )
 
     model_config = ConfigDict(populate_by_name=True, arbitrary_types_allowed=True)
