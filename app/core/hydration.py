@@ -329,6 +329,8 @@ class HydrationRun:
         Raises:
             Exception: An adapter or model rejected the publication, logged here.
         """
+        if commune.commune_results_hydrated:
+            return
         code = str(commune.codgeo)
         with self._lock:
             if not self._active() or not self.ready(code):

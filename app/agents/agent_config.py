@@ -189,7 +189,7 @@ def get_gemini_client(
     Uses Vertex AI on the configured location unconditionally.
 
     Args:
-        attempts: Number of HTTP retry attempts for 429/503 status codes.
+        attempts: Number of HTTP retry attempts for 429/503/504 status codes.
         location: Target GCP location override (defaults to settings/eu).
         timeout: Request timeout in seconds (converted to milliseconds for HttpOptions).
 
@@ -209,7 +209,7 @@ def get_gemini_client(
         attempts=attempts,
         initial_delay=1.0,
         max_delay=10.0,
-        http_status_codes=[429, 503],
+        http_status_codes=[429, 503, 504],
     )
     timeout_ms = int(timeout * 1000) if timeout is not None else None
     http_opts = types.HttpOptions(

@@ -10,6 +10,7 @@ from core.models import (
     SearchResultsData,
 )
 from core.enrichment_status import is_terminal_refiner_status
+from core.hydration import HydrationRun
 from core.postscoring import generate_static_pitch
 from agents.utils import (
     launch_background_city_analysis,
@@ -23,6 +24,7 @@ from ui import ui_telemetry
 from ui.results_actions import (
     pdf_modal,
     render_export_pdf_button,
+    render_sidebar_postscoring_actions,
     share_search_modal,
     render_share_search_button,
     _is_postscoring_ready_for_search,
@@ -78,9 +80,11 @@ __all__ = [
     # Trigger and action buttons
     "render_export_pdf_button",
     "render_share_search_button",
+    "render_sidebar_postscoring_actions",
     "render_details_trigger_button",
     "render_ai_trigger_button",
     "render_refiner_panel",
+    "render_city_card_live_section",
     # Readiness and polling helpers
     "_is_postscoring_ready_for_search",
     "_is_hydration_ready_for_city",
@@ -147,7 +151,6 @@ def _is_postscoring_ready_for_city(commune: CommuneResult, h: Optional[str]) -> 
     return True
 
 
-@st.fragment(run_every=2.0)
 def render_details_trigger_button(commune: CommuneResult, h: Optional[str]) -> bool:
     """Renders the 'En savoir plus' button with up-to-date hydration state in-place."""
     ready = _is_hydration_ready_for_city(commune, h)
@@ -182,7 +185,6 @@ def _is_auto_analysis_planned(commune: CommuneResult, h: Optional[str]) -> bool:
     return isinstance(step, dict) and step.get("status") in {"waiting", "dispatched"}
 
 
-@st.fragment(run_every=2.0)
 def render_ai_trigger_button(commune: CommuneResult, h: Optional[str]) -> bool:
     """Renders the AI Analysis trigger button with up-to-date state in-place.
 
@@ -373,7 +375,6 @@ def render_ai_trigger_button(commune: CommuneResult, h: Optional[str]) -> bool:
     return ready
 
 
-@st.fragment(run_every=2.0)
 def render_refiner_panel(commune: CommuneResult, h: Optional[str]) -> bool:
     """Render one stable refiner-panel state and return whether it is final.
 
@@ -404,6 +405,112 @@ def render_refiner_panel(commune: CommuneResult, h: Optional[str]) -> bool:
     st.info("Analyse des points forts en cours...")
     # st.caption("La synthèse personnalisée apparaîtra ici lorsqu'elle sera prête.")
     return False
+
+
+def _city_card_live_needs_poll(commune: CommuneResult, h: Optional[str]) -> bool:
+    """Return whether the active city card still awaits background completion.
+
+    Pure read-only predicate: never mutates ``commune`` or invokes
+    ``sync_commune_data``.
+
+    Args:
+        commune: Currently expanded commune result.
+        h: Background search hash key, or None in snapshot/non-live mode.
+
+    Returns:
+        True while hydration, refiner, or an active/planned AI analysis for
+        this commune is still non-terminal.
+    """
+    if st.session_state.get("immutable_shared_snapshot") or not h:
+        return False
+
+    bg_res = odis_get_bg_result(h)
+    if not isinstance(bg_res, dict):
+        return False
+
+    if not commune.commune_results_hydrated:
+        run = bg_res.get("hydration_run")
+        if not (isinstance(run, HydrationRun) and run.ready(str(commune.codgeo))):
+            return True
+
+    refiner_done = bool(getattr(commune, "refiner_pitch", None)) or (
+        is_terminal_refiner_status(bg_res.get("status_refiner"))
+    )
+    if not refiner_done:
+        return True
+
+    if not cfg.is_ai_free_mode(st.session_state.get("org")):
+        has_analysis = bool(
+            getattr(commune, "analysis_report", None)
+            or getattr(commune, "odis_synthesis", None)
+        )
+        if not has_analysis:
+            task_key = f"analysis_{h}_{commune.codgeo}"
+            status_data = odis_get_bg_result(task_key)
+            status = (
+                status_data.get("status") if isinstance(status_data, dict) else None
+            )
+            # status == "done" is merged synchronously during this render by
+            # render_ai_trigger_button, so no further polling is required.
+            if status == "running" or _is_auto_analysis_planned(commune, h):
+                return True
+
+    return False
+
+
+def _render_city_card_live_body(commune: CommuneResult, h: Optional[str]) -> None:
+    """Render refiner pitch and live Details/AI action buttons for one city card.
+
+    Args:
+        commune: Currently expanded commune result.
+        h: Background search hash key, or None in snapshot/non-live mode.
+    """
+    # The narrative stays a processing panel until it reaches one final
+    # state (AI result or deterministic fallback). It never replaces text
+    # that was already shown as a provisional summary.
+    render_refiner_panel(commune, h)
+    st.markdown(
+        '<style> [class*="st-key-btn_ia"] .stButton button { background-color: #F5D819; color: #1B4429; } </style>',
+        unsafe_allow_html=True,
+    )
+
+    c1, c2 = st.columns(2)
+    with c1:
+        render_details_trigger_button(commune, h)
+    with c2:
+        if not cfg.is_ai_free_mode(st.session_state.get("org")):
+            render_ai_trigger_button(commune, h)
+
+
+@st.fragment(run_every=2.0)
+def _poll_city_card_live_section(commune: CommuneResult, h: Optional[str]) -> None:
+    """Nested polling child mounted only while city-card tasks are non-terminal.
+
+    Args:
+        commune: Currently expanded commune result.
+        h: Background search hash key, or None in snapshot/non-live mode.
+    """
+    _render_city_card_live_body(commune, h)
+
+
+@st.fragment
+def render_city_card_live_section(commune: CommuneResult, h: Optional[str]) -> None:
+    """Render city card refiner + Details/AI buttons, polling only while needed.
+
+    Mounts a single nested ``run_every=2.0`` child fragment only when hydration,
+    refiner, or AI analysis for this city is still active. When already terminal
+    or in immutable snapshot mode, no polling timer is registered. Manual AI
+    launch/retry triggers ``st.rerun(scope="fragment")`` on this parent, which
+    re-evaluates readiness and mounts the polling child without a full-app rerun.
+
+    Args:
+        commune: Currently expanded commune result.
+        h: Background search hash key.
+    """
+    if _city_card_live_needs_poll(commune, h):
+        _poll_city_card_live_section(commune, h)
+    else:
+        _render_city_card_live_body(commune, h)
 
 
 def _result_highlight_callback(index: int) -> None:
@@ -508,23 +615,7 @@ def _display_result_details(commune: CommuneResult) -> None:
             f"**{libgeo}** ({population} habitants) fait partie du bassin de vie de : **{commune.name_bdv}**.  Le score de cette recherche est de **{score_val}**."
         )
 
-        # The narrative stays a processing panel until it reaches one final
-        # state (AI result or deterministic fallback). It never replaces text
-        # that was already shown as a provisional summary.
-        render_refiner_panel(commune, h)
-        st.markdown(
-            '<style> [class*="st-key-btn_ia"] .stButton button { background-color: #F5D819; color: #1B4429; } </style>',
-            unsafe_allow_html=True,
-        )
-
-        # st.space("small")
-        c1, c2 = st.columns(2)
-        # c1, c2, c3 = st.columns(3)
-        with c1:
-            render_details_trigger_button(commune, h)
-        with c2:
-            if not cfg.is_ai_free_mode(st.session_state.get("org")):
-                render_ai_trigger_button(commune, h)
+        render_city_card_live_section(commune, h)
         is_snapshot = bool(st.session_state.get("immutable_shared_snapshot"))
         snapshot_ccas = st.session_state.get("snapshot_ccas_df")
         has_snapshot_ccas = (

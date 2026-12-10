@@ -1,12 +1,16 @@
 from unittest.mock import MagicMock
 import streamlit as st
 from ui.results import (
+    _city_card_live_needs_poll,
     render_share_search_button,
     render_export_pdf_button,
+    render_sidebar_postscoring_actions,
     render_details_trigger_button,
     render_active_dialogs,
     render_ai_trigger_button,
+    render_city_card_live_section,
 )
+from ui.results_actions import _sidebar_postscoring_needs_poll
 from core.models import SearchResultsData, CommuneResult
 
 
@@ -802,3 +806,126 @@ def test_share_search_modal_saves_even_when_auto_persist_disabled(monkeypatch):
     _call_fn(share_search_modal)
     assert len(save_calls) == 2
     assert "search=snap9999" in code_outputs[-1]
+
+
+def test_sidebar_postscoring_needs_poll_stops_in_snapshot_and_when_ready(monkeypatch):
+    """Sidebar polling is disabled in snapshot mode, missing store entry, and once hydration completes."""
+    search_results = _create_mock_search_results("33063")
+
+    # 1. Immutable snapshot -> never polls
+    monkeypatch.setattr(
+        "ui.results_actions.st.session_state",
+        {"search_results": search_results, "immutable_shared_snapshot": True},
+    )
+    assert _sidebar_postscoring_needs_poll("hash_123") is False
+
+    # 2. Missing background store entry (e.g. post-restart) -> never polls infinitely
+    monkeypatch.setattr(
+        "ui.results_actions.st.session_state",
+        {"search_results": search_results, "immutable_shared_snapshot": False},
+    )
+    monkeypatch.setattr("ui.results_actions.odis_get_bg_result", lambda h: None)
+    assert _sidebar_postscoring_needs_poll("hash_123") is False
+
+    # 3. Live search still hydrating -> polls
+    monkeypatch.setattr("ui.results_actions.odis_get_bg_result", lambda h: {"status": "running"})
+    monkeypatch.setattr("ui.results_actions._is_postscoring_ready_for_search", lambda h: False)
+    assert _sidebar_postscoring_needs_poll("hash_123") is True
+
+    # 4. Live search hydration complete -> stops polling
+    monkeypatch.setattr("ui.results_actions._is_postscoring_ready_for_search", lambda h: True)
+    assert _sidebar_postscoring_needs_poll("hash_123") is False
+
+
+def test_sidebar_postscoring_actions_dispatch(monkeypatch):
+    """render_sidebar_postscoring_actions mounts polling child only when needed."""
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "ui.results_actions._poll_sidebar_postscoring_actions",
+        lambda h: calls.append(f"poll:{h}"),
+    )
+    monkeypatch.setattr(
+        "ui.results_actions._render_sidebar_postscoring_actions_body",
+        lambda h: calls.append(f"static:{h}"),
+    )
+
+    monkeypatch.setattr("ui.results_actions._sidebar_postscoring_needs_poll", lambda h: True)
+    _call_fn(render_sidebar_postscoring_actions, "hash_123")
+    monkeypatch.setattr("ui.results_actions._sidebar_postscoring_needs_poll", lambda h: False)
+    _call_fn(render_sidebar_postscoring_actions, "hash_123")
+
+    assert calls == ["poll:hash_123", "static:hash_123"]
+
+
+def test_city_card_live_needs_poll_lifecycle(monkeypatch):
+    """City card polling runs only while hydration, refiner, or AI analysis is active."""
+    search_results = _create_mock_search_results("33063")
+    commune = search_results.results[0]
+    commune.analysis_report = None
+    commune.odis_synthesis = None
+    commune.refiner_pitch = ""
+    commune.commune_results_hydrated = False
+
+    # 1. Immutable snapshot -> never polls
+    monkeypatch.setattr(
+        "ui.results.st.session_state",
+        {"immutable_shared_snapshot": True, "org": None},
+    )
+    assert _city_card_live_needs_poll(commune, "hash_123") is False
+
+    # 2. Missing background store entry (e.g. post-restart) -> never polls infinitely
+    monkeypatch.setattr(
+        "ui.results.st.session_state",
+        {"immutable_shared_snapshot": False, "org": None},
+    )
+    monkeypatch.setattr("ui.results.odis_get_bg_result", lambda k: None)
+    assert _city_card_live_needs_poll(commune, "hash_123") is False
+
+    # 3. Live mode, hydration pending -> polls
+    monkeypatch.setattr("ui.results.odis_get_bg_result", lambda k: {"status_refiner": "running"})
+    assert _city_card_live_needs_poll(commune, "hash_123") is True
+
+    # 4. Hydration done, refiner still running -> polls
+    commune.commune_results_hydrated = True
+    assert _city_card_live_needs_poll(commune, "hash_123") is True
+
+    # 5. Hydration + refiner done, AI running -> polls
+    commune.refiner_pitch = "Synthèse prête"
+    monkeypatch.setattr("ui.results.cfg.is_ai_free_mode", lambda org=None: False)
+    monkeypatch.setattr(
+        "ui.results.odis_get_bg_result",
+        lambda k: {"status": "running"} if k.startswith("analysis_") else {"status_refiner": "done"},
+    )
+    assert _city_card_live_needs_poll(commune, "hash_123") is True
+
+    # 6. AI already done in store (not yet merged) -> stops polling (merged on this render)
+    monkeypatch.setattr(
+        "ui.results.odis_get_bg_result",
+        lambda k: {"status": "done", "result": {}} if k.startswith("analysis_") else {"status_refiner": "done"},
+    )
+    assert _city_card_live_needs_poll(commune, "hash_123") is False
+
+    # 7. Hydration + refiner + AI merged -> stops polling
+    commune.analysis_report = object()
+    assert _city_card_live_needs_poll(commune, "hash_123") is False
+
+
+def test_city_card_live_section_dispatch(monkeypatch):
+    """render_city_card_live_section mounts polling child only when needed."""
+    commune = _create_mock_search_results("33063").results[0]
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "ui.results._poll_city_card_live_section",
+        lambda c, h: calls.append(f"poll:{c.codgeo}:{h}"),
+    )
+    monkeypatch.setattr(
+        "ui.results._render_city_card_live_body",
+        lambda c, h: calls.append(f"static:{c.codgeo}:{h}"),
+    )
+
+    monkeypatch.setattr("ui.results._city_card_live_needs_poll", lambda c, h: True)
+    _call_fn(render_city_card_live_section, commune, "hash_123")
+    monkeypatch.setattr("ui.results._city_card_live_needs_poll", lambda c, h: False)
+    _call_fn(render_city_card_live_section, commune, "hash_123")
+
+    assert calls == ["poll:33063:hash_123", "static:33063:hash_123"]

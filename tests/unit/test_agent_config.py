@@ -3,6 +3,7 @@ from unittest.mock import patch
 from app.agents.agent_config import (
     AgentSettings,
     NodeConfig,
+    get_gemini_client,
     get_model,
     get_model_settings,
 )
@@ -113,3 +114,14 @@ def test_env_var_default_model_override():
         assert (
             env_settings.router.model or env_settings.default_model
         ) == "google:gemini-3.5-flash-lite"
+
+
+def test_get_gemini_client_retries_429_503_and_504():
+    """Verify get_gemini_client configures HTTP retries for 429, 503, and 504."""
+    with patch("app.agents.agent_config.genai.Client") as mock_client:
+        get_gemini_client(attempts=3)
+
+    mock_client.assert_called_once()
+    http_opts = mock_client.call_args.kwargs["http_options"]
+    assert http_opts.retry_options.attempts == 3
+    assert http_opts.retry_options.http_status_codes == [429, 503, 504]

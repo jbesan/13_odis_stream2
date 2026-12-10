@@ -25,6 +25,8 @@ def test_warmup_runtime_populates_caches_and_mcp_context():
             server_boot.data_loader, "get_tag_search_index"
         ) as mock_get_tag_index,
         patch.object(server_boot.mcp_server, "set_data_context") as mock_set_ctx,
+        patch.object(server_boot.gc, "freeze") as mock_gc_freeze,
+        patch.object(server_boot.gc, "get_freeze_count", return_value=42),
     ):
         result = server_boot.warmup_runtime()
 
@@ -32,6 +34,7 @@ def test_warmup_runtime_populates_caches_and_mcp_context():
     mock_get_app_data.assert_called_once_with()
     mock_get_tag_index.assert_called_once_with(fake_bundle)
     mock_set_ctx.assert_called_once_with(fake_bundle)
+    mock_gc_freeze.assert_called_once_with()
 
 
 def test_server_boot_does_not_eagerly_import_v2_component_modules():

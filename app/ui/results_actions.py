@@ -300,7 +300,6 @@ def _is_postscoring_ready_for_search(h: Optional[str]) -> bool:
     return True
 
 
-@st.fragment(run_every=2.0)
 def render_export_pdf_button(h: str):
     """Export results once post-scoring completes, updating in-place."""
     if not h or not st.session_state.get("search_results"):
@@ -427,7 +426,6 @@ def share_search_modal():
     )
 
 
-@st.fragment(run_every=2.0)
 def render_share_search_button(
     h: str = "",
     button_text: str = "Partager la recherche",
@@ -459,3 +457,61 @@ def render_share_search_button(
     ):
         request_dialog(st.session_state, "active_share_dialog")
         st.rerun(scope="app")
+
+
+def _sidebar_postscoring_needs_poll(h: Optional[str]) -> bool:
+    """Return whether sidebar export/share actions still need periodic polling.
+
+    Args:
+        h: Background search hash key, or None in snapshot/non-live mode.
+
+    Returns:
+        True only while live post-scoring hydration is still non-terminal and
+        present in the local background store.
+    """
+    if st.session_state.get("immutable_shared_snapshot"):
+        return False
+    if not h or not st.session_state.get("search_results"):
+        return False
+    if odis_get_bg_result(h) is None:
+        return False
+    return not _is_postscoring_ready_for_search(h)
+
+
+def _render_sidebar_postscoring_actions_body(h: str) -> None:
+    """Render both sidebar post-scoring actions (PDF export + Share).
+
+    Args:
+        h: Active search background hash key.
+    """
+    render_export_pdf_button(h)
+    render_share_search_button(
+        h=h, button_text="Partager les résultats", key_prefix="sidebar_share"
+    )
+
+
+@st.fragment(run_every=2.0)
+def _poll_sidebar_postscoring_actions(h: str) -> None:
+    """Nested polling child mounted only while sidebar actions await hydration.
+
+    Args:
+        h: Active search background hash key.
+    """
+    _render_sidebar_postscoring_actions_body(h)
+
+
+@st.fragment
+def render_sidebar_postscoring_actions(h: str) -> None:
+    """Render sidebar Export/Share actions, polling only while non-terminal.
+
+    Uses a nested ``run_every=2.0`` child fragment only when post-scoring is
+    still running. Once terminal (or in immutable snapshot mode), no timer is
+    registered, eliminating idle WebSocket traffic and CPU overhead.
+
+    Args:
+        h: Active search background hash key.
+    """
+    if _sidebar_postscoring_needs_poll(h):
+        _poll_sidebar_postscoring_actions(h)
+    else:
+        _render_sidebar_postscoring_actions_body(h)

@@ -7,6 +7,7 @@ before handing execution to Streamlit in the same Python process.
 
 from __future__ import annotations
 
+import gc
 import logging
 import sys
 import time
@@ -48,11 +49,16 @@ def warmup_runtime() -> Dict[str, Any]:
     data_loader.get_tag_search_index(app_data)
     mcp_server.set_data_context(app_data)
 
+    # Move immortal boot-time objects (datasets, indexes, imported modules) out
+    # of cyclic GC tracking so subsequent Gen-2 collections skip them.
+    gc.freeze()
+
     elapsed = time.perf_counter() - started
     logger.info(
-        "✅ [BOOT] Warmup completed in %.2fs (release=%s).",
+        "✅ [BOOT] Warmup completed in %.2fs (release=%s, gc_frozen=%d).",
         elapsed,
         app_data.get("_release_id", "unknown"),
+        gc.get_freeze_count(),
     )
     return app_data
 

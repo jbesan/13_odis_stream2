@@ -1099,7 +1099,7 @@ def _curate_jobs_with_agent(
                 f"  Date de création: {job.get('date_creation') or 'Non spécifiée'}\n\n"
             )
 
-        client = agent_config.get_gemini_client(attempts=1)
+        client = agent_config.get_gemini_client(attempts=3)
         model = agent_config.get_p_model("job_curator", client=client)
 
         # Construct a lightweight GraphState to carry context

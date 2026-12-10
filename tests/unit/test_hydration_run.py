@@ -217,3 +217,28 @@ def test_auto_analysis_is_a_conditional_dependent_stage(
         assert coordinator.steps["A"]["status"] == "skipped"
     # The orchestration only reduced its private input, not the live UI object.
     assert not results.results[0].commune_results_hydrated
+
+
+def test_reduce_into_is_noop_when_already_hydrated() -> None:
+    """Once a commune is hydrated, subsequent reduce_into calls skip re-validation."""
+    apply_calls = 0
+
+    def counting_apply(city: CommuneResult, payload: Any) -> None:
+        nonlocal apply_calls
+        apply_calls += 1
+        apply_jobs(city, payload)
+
+    adapter = HydrationProvider(
+        "jobs", provider().fetch, counting_apply, project_jobs, ("employment",)
+    )
+    run = HydrationRun(["A"], (adapter,), {}, "run")
+    run._finish(adapter, ("A",), {"A": job_result()}, "missing")
+    city = CommuneResult(codgeo="A", name="A")
+
+    run.reduce_into(city)
+    assert city.commune_results_hydrated is True
+    assert apply_calls == 1
+
+    # Second call must short-circuit without invoking provider.apply or Pydantic validation.
+    run.reduce_into(city)
+    assert apply_calls == 1

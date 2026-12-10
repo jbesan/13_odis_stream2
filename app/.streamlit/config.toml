@@ -42,3 +42,9 @@ enableStaticServing = true
 
 [browser]
 gatherUsageStats = false
+
+[runner]
+# Disable forced full Gen-2 gc.collect(2) after every script/fragment rerun.
+# With ~465k cached objects in app_data, postScriptGC stalls the Python GIL
+# and starves Uvicorn's event loop under multi-user fragment polling.
+postScriptGC = false

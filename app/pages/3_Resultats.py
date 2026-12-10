@@ -354,10 +354,7 @@ if st.session_state.get("form_completed"):
 
 
 def action_buttons_container_static(h: str):
-    ui_results.render_export_pdf_button(h)
-    ui_results.render_share_search_button(
-        h=h, button_text="Partager les résultats", key_prefix="sidebar_share"
-    )
+    ui_results.render_sidebar_postscoring_actions(h)
 
 
 # Sidebar
